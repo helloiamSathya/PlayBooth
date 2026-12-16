@@ -9,8 +9,46 @@ import 'package:playbooth/core/store.dart';
 import 'package:playbooth/main.dart';
 import 'package:playbooth/ui/player_page.dart';
 import 'package:vlc_player/vlc_player.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:wakelock_plus_platform_interface/wakelock_plus_platform_interface.dart';
 
 void main() {
+  setUpAll(() => store = AppStore()..dataDir = Directory.systemTemp.createTempSync('pb'));
+
+  testWidgets('the screen stays on when the next episode starts, until the player closes', (t) async {
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('window_manager'), (_) async => null);
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async => null);
+    bool? awake;
+    wakelockPlusPlatformInstance = _FakeWakelock((on) => awake = on);
+    final episodes = [
+      for (var i = 1; i < 3; i++) Episode(path: 'x$i', key: 'x$i', title: 'Episode $i', season: 1, number: i),
+    ];
+    final show = Show(id: 's', category: Category.series, title: 'Show', episodes: episodes);
+    Future<void> settle() async {
+      for (var i = 0; i < 20; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await t.pumpWidget(const MaterialApp(home: Scaffold()));
+    final home = t.element(find.byType(Scaffold));
+    playEpisode(home, show, episodes[0]);
+    await settle();
+    expect(awake, isTrue);
+
+    playEpisode(t.element(find.byType(VlcPlayer)), show, episodes[1], replace: true);
+    await settle();
+    expect(find.byType(PlayerPage), findsOneWidget);
+    expect(awake, isTrue);
+
+    Navigator.of(home).pop();
+    await settle();
+    expect(find.byType(PlayerPage), findsNothing);
+    expect(awake, isFalse);
+    await t.pump(const Duration(seconds: 15));
+  });
+
   testWidgets('a second tap hides the controls; pulling down fills the upright screen', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(t.view.reset);
@@ -21,7 +59,6 @@ void main() {
       'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
       (_) async => const StandardMessageCodec().encodeMessage(<Object?>[null]),
     );
-    store = AppStore()..dataDir = Directory.systemTemp.createTempSync('pb');
     final episodes = [
       for (var i = 1; i < 4; i++) Episode(path: 'x$i', key: 'x$i', title: 'Episode $i', season: 1, number: i),
     ];
@@ -83,4 +120,18 @@ void main() {
     await t.pump(const Duration(seconds: 15));
     debugDefaultTargetPlatformOverride = null;
   });
+}
+
+class _FakeWakelock extends WakelockPlusPlatformInterface {
+  _FakeWakelock(this.onToggle);
+  final void Function(bool on) onToggle;
+
+  @override
+  bool get isMock => true;
+
+  @override
+  Future<void> toggle({required bool enable}) async => onToggle(enable);
+
+  @override
+  Future<bool> get enabled async => false;
 }

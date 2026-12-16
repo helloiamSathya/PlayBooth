@@ -5,7 +5,6 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:vlc_player/vlc_player.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/legacy.dart';
 
 import '../core/frames.dart';
@@ -14,6 +13,7 @@ import '../core/srt.dart';
 import '../main.dart';
 import 'show_page.dart';
 import 'player_system.dart';
+import 'screen_awake.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -100,9 +100,10 @@ class _PlayerPageState extends State<PlayerPage> {
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _save();
       _syncSystem();
+      ScreenAwake.renew(this);
     });
     PlayerSystem.attach(this, onCommand: _onSystemCommand, onPip: _onPip);
-    WakelockPlus.enable();
+    ScreenAwake.hold(this);
     _applyFullscreen();
     _scheduleHide();
   }
@@ -125,7 +126,7 @@ class _PlayerPageState extends State<PlayerPage> {
     PlayerSystem.detach(this);
     _c.dispose();
     _focus.dispose();
-    WakelockPlus.disable();
+    ScreenAwake.release(this);
     super.dispose();
   }
 
