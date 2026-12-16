@@ -24,6 +24,9 @@ class ShowPrefs {
       ShowPrefs(subtitle: j['s'] as String?, audio: j['a'] as String?, speed: (j['v'] as num?)?.toDouble() ?? 1.0);
 }
 
+/// Where the user is with a title: not started, part way, or watched to the end.
+enum WatchState { fresh, watching, finished }
+
 /// Everything the app remembers. Saved as one JSON file in app storage.
 class AppStore extends ChangeNotifier {
   late final Directory dataDir;
@@ -222,6 +225,18 @@ class AppStore extends ChangeNotifier {
     }
     return latest;
   }
+
+  WatchState watchStateOf(Show show) {
+    if (!show.episodes.any((e) => progress[e.key]?.watched == true || progress[e.key]?.inProgress == true)) {
+      return WatchState.fresh;
+    }
+    final e = resumeEpisode(show);
+    return progress[e.key]?.watched == true && nextEpisode(show, e) == null ? WatchState.finished : WatchState.watching;
+  }
+
+  /// The episode the main button plays: a finished title starts over.
+  Episode playTarget(Show show) =>
+      watchStateOf(show) == WatchState.finished ? show.episodes.first : resumeEpisode(show);
 
   Episode? nextEpisode(Show show, Episode e) {
     final i = show.episodes.indexOf(e);

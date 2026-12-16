@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/store.dart';
 import '../main.dart';
 import 'player_page.dart';
 import 'theme.dart';
@@ -62,7 +63,8 @@ class _ShowPageState extends State<ShowPage> {
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final resume = store.resumeEpisode(show);
+          final resume = store.playTarget(show);
+          final finished = store.watchStateOf(show) == WatchState.finished;
           final p = store.progressOf(resume);
           final episodes = show.episodes.where((e) => e.season == _season).toList();
           final watched = show.episodes.where((e) => store.progressOf(e)?.watched ?? false).length;
@@ -73,7 +75,10 @@ class _ShowPageState extends State<ShowPage> {
             if (watched > 0) '$watched watched',
           ].join('  •  ');
           final button = WatchButton(
-            label: p != null && p.inProgress
+            icon: finished ? iconRewatch : iconPlay,
+            label: finished
+                ? 'Rewatch'
+                : p != null && p.inProgress
                 ? 'Resume ${episodeLabel(show, resume)}'
                 : 'Play ${episodeLabel(show, resume)}',
             onPressed: () => playEpisode(context, show, resume),

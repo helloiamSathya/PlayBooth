@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -219,9 +219,24 @@ class Backdrop extends StatelessWidget {
   }
 }
 
-/// The main button: Play or Resume, in the strongest contrast of the theme.
+/// Loads the pictures the next slide will need, so it does not fade in empty: [Backdrop] when wide, else [Cover].
+void precacheBackdrop(BuildContext context, Show show, AppStore store, {required bool wide}) {
+  final image = show.poster ?? store.frameOf(show);
+  if (image == null) return;
+  for (final width
+      in !wide
+          ? const [1000]
+          : show.poster == null
+          ? const [1600]
+          : const [200, 1000]) {
+    precacheImage(ResizeImage(FileImage(File(image)), width: width), context, onError: (_, _) {});
+  }
+}
+
+/// The main button: Play, Resume or Rewatch, in the strongest contrast of the theme.
 class WatchButton extends StatelessWidget {
-  const WatchButton({super.key, required this.label, required this.onPressed});
+  const WatchButton({super.key, required this.label, required this.onPressed, this.icon = iconPlay});
+  final IconData icon;
   final String label;
   final VoidCallback onPressed;
 
@@ -233,7 +248,7 @@ class WatchButton extends StatelessWidget {
       foregroundColor: context.c.background,
       padding: const EdgeInsets.symmetric(horizontal: Space.lg),
     ),
-    icon: SoftIcon(iconPlay, filled: true, size: 28, color: context.c.background),
+    icon: SoftIcon(icon, filled: true, size: 28, color: context.c.background),
     label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
   );
 }
@@ -426,8 +441,16 @@ String episodeLabel(Show s, Episode e) {
   return s.seasons.length > 1 || e.season != 1 ? 'S${e.season} · $n' : n;
 }
 
-/// A heading plus a horizontal row.
-class Shelf extends StatelessWidget {
+/// Lets a sideways row be dragged with the mouse as well as by touch. On Windows Flutter leaves the mouse out.
+class DragScroll extends MaterialScrollBehavior {
+  const DragScroll();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => PointerDeviceKind.values.toSet();
+}
+
+/// A heading plus a horizontal row. On Windows, arrows at the sides move it.
+class Shelf extends StatefulWidget {
   const Shelf({super.key, required this.title, required this.height, required this.children, this.inset = Space.lg});
   final double inset;
   final String title;
@@ -435,27 +458,92 @@ class Shelf extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: EdgeInsets.symmetric(horizontal: inset),
-        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-      ),
-      const SizedBox(height: Space.md),
-      SizedBox(
-        height: height,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          clipBehavior: Clip.none,
-          padding: EdgeInsets.symmetric(horizontal: inset),
-          itemCount: children.length,
-          separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
-          itemBuilder: (_, i) => children[i],
-        ),
-      ),
-    ],
+  State<Shelf> createState() => _ShelfState();
+}
+
+class _ShelfState extends State<Shelf> {
+  final _scroll = ScrollController();
+  bool _before = false, _after = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Shows an arrow only where there is more to see.
+  bool _update(ScrollMetrics m) {
+    final before = m.extentBefore > 1, after = m.extentAfter > 1;
+    if (before != _before || after != _after) {
+      setState(() {
+        _before = before;
+        _after = after;
+      });
+    }
+    return false;
+  }
+
+  /// Moves by most of a screen, so the last title seen stays in view.
+  void _move(int direction) {
+    final p = _scroll.position;
+    _scroll.animateTo(
+      (p.pixels + direction * p.viewportDimension * 0.8).clamp(p.minScrollExtent, p.maxScrollExtent),
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Widget _arrow(IconData icon, String label, int direction) => Align(
+    alignment: direction < 0 ? Alignment.centerLeft : Alignment.centerRight,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+      child: RoundButton(icon, label, () => _move(direction), background: context.c.background.withValues(alpha: 0.85)),
+    ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final arrows = Theme.of(context).platform == TargetPlatform.windows;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: widget.inset),
+          child: Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        const SizedBox(height: Space.md),
+        SizedBox(
+          height: widget.height,
+          child: Stack(
+            clipBehavior: Clip.none,
+            fit: StackFit.expand,
+            children: [
+              NotificationListener<ScrollMetricsNotification>(
+                onNotification: (n) => _update(n.metrics),
+                child: NotificationListener<ScrollUpdateNotification>(
+                  onNotification: (n) => _update(n.metrics),
+                  child: ScrollConfiguration(
+                    behavior: const DragScroll(),
+                    child: ListView.separated(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      clipBehavior: Clip.none,
+                      padding: EdgeInsets.symmetric(horizontal: widget.inset),
+                      itemCount: widget.children.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
+                      itemBuilder: (_, i) => widget.children[i],
+                    ),
+                  ),
+                ),
+              ),
+              if (arrows && _before) _arrow(iconLeft, 'Previous titles', -1),
+              if (arrows && _after) _arrow(iconRight, 'More titles', 1),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// A rounded, ripple-on-press surface for anything clickable.
@@ -558,6 +646,9 @@ const iconVideo = Symbols.smart_display_rounded;
 const iconAdd = Symbols.add_rounded;
 const iconInfo = Symbols.info_rounded;
 const iconExpand = Symbols.keyboard_arrow_down_rounded;
+const iconRewatch = Symbols.replay_rounded;
+const iconLeft = Symbols.chevron_left_rounded;
+const iconRight = Symbols.chevron_right_rounded;
 const iconDelete = Symbols.delete_rounded;
 const iconNight = Symbols.nights_stay_rounded;
 const iconRemove = Symbols.remove_rounded;

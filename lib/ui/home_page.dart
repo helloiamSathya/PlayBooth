@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/store.dart';
 import '../main.dart';
 import 'player_page.dart';
 import 'show_page.dart';
@@ -64,8 +68,6 @@ class _Home extends StatelessWidget {
       bool shown(Show s) => filter == null || s.category == filter;
       final cont = store.continueWatching().where((x) => shown(x.$1)).toList();
       final titles = store.shows.where(shown).toList();
-      // What was watched last leads; a library not watched yet leads with its first title.
-      final lead = cont.firstOrNull ?? (titles.isEmpty ? null : (titles.first, store.resumeEpisode(titles.first)));
 
       Widget gap(double h) => SliverToBoxAdapter(child: SizedBox(height: h));
       return Stack(
@@ -89,20 +91,18 @@ class _Home extends StatelessWidget {
           CustomScrollView(
             slivers: [
               if (!wide) SliverToBoxAdapter(child: _PhoneHeader(filter: filter)),
-              if (lead != null)
+              if (titles.isNotEmpty)
                 SliverToBoxAdapter(
-                  child: wide
-                      ? _WideLead(show: lead.$1, episode: lead.$2)
-                      : _PhoneLead(show: lead.$1, episode: lead.$2),
+                  child: _Slideshow(key: ValueKey(filter), titles: titles, wide: wide),
                 ),
-              if (lead == null)
+              if (titles.isEmpty)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(inset, 120, inset, 0),
                     child: Text('Nothing in ${filter!.label} yet.', textAlign: TextAlign.center),
                   ),
                 ),
-              if (cont.length > 1) ...[
+              if (cont.isNotEmpty) ...[
                 gap(Space.xl),
                 SliverToBoxAdapter(
                   child: Shelf(
@@ -110,7 +110,7 @@ class _Home extends StatelessWidget {
                     inset: inset,
                     height: wide ? 260 * 9 / 16 + 52 : posterW * 1.45 + 40,
                     children: [
-                      for (final (s, e) in cont.skip(1))
+                      for (final (s, e) in cont)
                         SizedBox(
                           width: wide ? 260 : posterW,
                           child: _ContinueCard(show: s, episode: e, wide: wide),
@@ -220,21 +220,24 @@ class _PhoneHeader extends StatelessWidget {
               ],
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.sm, Space.lg),
-            child: Row(
-              children: [
-                if (filter != null)
-                  chip(const SoftIcon(iconClose, size: 18), () => homeFilter.value = null, label: 'Show everything'),
-                for (final c in Category.values)
-                  if ((filter == null || filter == c) && store.byCategory(c).isNotEmpty)
-                    chip(
-                      Text(c.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                      () => homeFilter.value = c,
-                      on: filter == c,
-                    ),
-              ],
+          ScrollConfiguration(
+            behavior: const DragScroll(),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.sm, Space.lg),
+              child: Row(
+                children: [
+                  if (filter != null)
+                    chip(const SoftIcon(iconClose, size: 18), () => homeFilter.value = null, label: 'Show everything'),
+                  for (final c in Category.values)
+                    if ((filter == null || filter == c) && store.byCategory(c).isNotEmpty)
+                      chip(
+                        Text(c.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        () => homeFilter.value = c,
+                        on: filter == c,
+                      ),
+                ],
+              ),
             ),
           ),
         ],
@@ -243,20 +246,52 @@ class _PhoneHeader extends StatelessWidget {
   }
 }
 
-String _watchLabel(Episode e, {bool long = false}) {
+String _watchLabel(Show show, Episode e, {bool long = false}) {
   final p = store.progressOf(e);
-  if (p == null || !p.inProgress) return 'Play';
-  return long ? 'Resume from ${formatTime(p.position)}' : 'Resume';
+  return switch (store.watchStateOf(show)) {
+    WatchState.fresh => 'Play',
+    WatchState.finished => 'Rewatch',
+    WatchState.watching when !long => 'Resume',
+    // Between two episodes there is no time to resume from.
+    WatchState.watching =>
+      p != null && p.inProgress ? 'Resume from ${formatTime(p.position)}' : 'Resume ${episodeLabel(show, e)}',
+  };
+}
+
+IconData _watchIcon(Show show) => store.watchStateOf(show) == WatchState.finished ? iconRewatch : iconPlay;
+
+final _mix = Random().nextInt(1 << 30);
+
+/// The titles of one round of the slideshow: what is being watched, most recent first, then everything not
+/// started, in an order that changes each time the app opens. Finished titles come up less: one for every five
+/// others, the next ones each round.
+List<Show> slideshowTitles(AppStore store, List<Show> titles, int round) {
+  List<Show> of(WatchState state) => titles.where((s) => store.watchStateOf(s) == state).toList();
+  final recent = [for (final (s, _) in store.continueWatching()) s];
+  final watching = of(WatchState.watching)..sort((a, b) => recent.indexOf(a).compareTo(recent.indexOf(b)));
+  final fresh = of(WatchState.fresh)..sort((a, b) => Object.hash(_mix, a.id).compareTo(Object.hash(_mix, b.id)));
+  final finished = of(WatchState.finished);
+  final others = [...watching, ...fresh];
+  if (others.isEmpty || finished.isEmpty) return [...others, ...finished];
+  final n = min(finished.length, max(1, others.length ~/ 5));
+  return [...others, for (var i = 0; i < n; i++) finished[(round * n + i) % finished.length]];
 }
 
 String _leadLine(Show show, Episode e) {
   final p = store.progressOf(e);
+  if (store.watchStateOf(show) == WatchState.finished) return '${showCount(show)}  •  Watched';
   return {subtitleOf(show, e), if (p != null && p.inProgress) timeLeft(p) else showCount(show)}.join('  •  ');
 }
 
-/// The tall card that leads the phone home screen.
+/// One title of the phone's slideshow. Every card is the same height, so the page below never jumps.
 class _PhoneLead extends StatelessWidget {
-  const _PhoneLead({required this.show, required this.episode});
+  const _PhoneLead({super.key, required this.show, required this.episode, required this.aspect, required this.place});
+
+  /// Shape of the artwork, the same for all cards.
+  final double aspect;
+
+  /// "2 of 37", or null for a library with one title.
+  final String? place;
   final Show show;
   final Episode episode;
 
@@ -282,8 +317,7 @@ class _PhoneLead extends StatelessWidget {
             children: [
               // The whole poster shows, so the title printed on it stays readable; the details sit below it.
               AspectRatio(
-                // Without any artwork there is only a pattern to show, so it takes less room.
-                aspectRatio: show.poster == null && store.frameOf(show) == null ? 1.1 : 0.69,
+                aspectRatio: aspect,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -303,6 +337,46 @@ class _PhoneLead extends StatelessWidget {
                         ),
                       ),
                     ),
+                    // A poster carries its own title.
+                    if (show.poster == null)
+                      IgnorePointer(
+                        child: Container(
+                          alignment: Alignment.bottomCenter,
+                          padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.xs),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: [0.55, 0.95],
+                              colors: [Color(0x0000041F), AppColors.brandNavy],
+                            ),
+                          ),
+                          child: Text(
+                            show.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.headlineMedium
+                                ?.copyWith(fontSize: 32, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    if (place != null)
+                      Positioned(
+                        top: Space.md,
+                        right: Space.md,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+                          decoration: BoxDecoration(
+                            color: const Color(0x99000000),
+                            borderRadius: BorderRadius.circular(Radii.pill),
+                          ),
+                          child: Text(
+                            place!,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -314,27 +388,22 @@ class _PhoneLead extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.lg),
                     child: Column(
                       children: [
-                        // A poster carries its own title.
-                        if (show.poster == null)
-                          Text(
-                            show.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 32),
-                          ),
                         const SizedBox(height: Space.xs),
                         Text(
                           _leadLine(show, episode),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
                         ),
-                        if (p != null && p.inProgress) ...[const SizedBox(height: Space.md), ProgressLine(p.fraction)],
+                        const SizedBox(height: Space.md),
+                        SizedBox(height: 4, child: p != null && p.inProgress ? ProgressLine(p.fraction) : null),
                         const SizedBox(height: Space.md),
                         Row(
                           children: [
                             Expanded(
                               child: WatchButton(
-                                label: _watchLabel(episode),
+                                icon: _watchIcon(show),
+                                label: _watchLabel(show, episode),
                                 onPressed: () => playEpisode(context, show, episode),
                               ),
                             ),
@@ -368,18 +437,176 @@ class _PhoneLead extends StatelessWidget {
   }
 }
 
-/// The full-width banner that leads the desktop home screen.
+/// The home banner, moving through the library. It waits while a button is under the mouse, a finger is on it or
+/// another page is on top, and moves by a sideways drag too, or on a wide screen by its arrows.
+class _Slideshow extends StatefulWidget {
+  const _Slideshow({super.key, required this.titles, required this.wide});
+  final bool wide;
+  final List<Show> titles;
+
+  @override
+  State<_Slideshow> createState() => _SlideshowState();
+}
+
+class _SlideshowState extends State<_Slideshow> {
+  Timer? _timer;
+  List<Show> _slides = const [];
+  String? _id;
+  int _round = 0;
+  bool _hold = false;
+  double _dragged = 0;
+
+  /// The current title is kept by id: the order changes as videos are watched.
+  int get _index => max(0, _slides.indexWhere((s) => s.id == _id));
+
+  @override
+  void initState() {
+    super.initState();
+    _restart();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _restart() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 8), (_) {
+      final away = const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ].contains(WidgetsBinding.instance.lifecycleState);
+      if (_hold || away || ModalRoute.of(context)?.isCurrent == false || MediaQuery.disableAnimationsOf(context)) {
+        return;
+      }
+      _go(1);
+    });
+  }
+
+  void _go(int step) {
+    if (_slides.length < 2) return;
+    final next = _index + step;
+    setState(() {
+      if (next >= _slides.length) {
+        _slides = slideshowTitles(store, widget.titles, ++_round);
+      }
+      _id = _slides[next % _slides.length].id;
+      // A button that leaves the screen never reports the mouse leaving it.
+      _hold = false;
+    });
+    _restart();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _slides = slideshowTitles(store, widget.titles, _round);
+    final i = _index, show = _slides[i];
+    _id = show.id;
+    if (_slides.length > 1) precacheBackdrop(context, _slides[(i + 1) % _slides.length], store, wide: widget.wide);
+    final child = widget.wide ? _wide(i) : _phone(i);
+    return GestureDetector(
+      onHorizontalDragStart: (_) => _dragged = 0,
+      onHorizontalDragUpdate: (d) => _dragged += d.primaryDelta ?? 0,
+      onHorizontalDragEnd: (d) {
+        // A quick flick, or a slow drag far enough.
+        final v = d.primaryVelocity ?? 0;
+        final way = v.abs() > 200 ? v : (_dragged.abs() > 60 ? _dragged : 0);
+        if (way != 0) _go(way < 0 ? 1 : -1);
+      },
+      child: child,
+    );
+  }
+
+  Widget _phone(int i) {
+    final show = _slides[i];
+    // Without any artwork there are only patterns to show, so the cards take less room.
+    final art = widget.titles.any((s) => s.poster != null || store.frameOf(s) != null);
+    return Listener(
+      onPointerDown: (_) => _hold = true,
+      onPointerUp: (_) => _hold = false,
+      onPointerCancel: (_) => _hold = false,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 400),
+        child: _PhoneLead(
+          key: ValueKey(show.id),
+          show: show,
+          episode: store.playTarget(show),
+          aspect: art ? 0.69 : 1.1,
+          place: _slides.length > 1 ? '${i + 1} of ${_slides.length}' : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _wide(int i) {
+    final show = _slides[i];
+    return SizedBox(
+      height: (MediaQuery.sizeOf(context).height * 0.68).clamp(400.0, 720.0),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 600),
+            layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
+            child: _WideLead(
+              key: ValueKey(show.id),
+              show: show,
+              episode: store.playTarget(show),
+              onHover: (over) => _hold = over,
+            ),
+          ),
+          if (_slides.length > 1)
+            Positioned(
+              right: 48,
+              bottom: 40,
+              child: MouseRegion(
+                onEnter: (_) => _hold = true,
+                onExit: (_) => _hold = false,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RoundButton(
+                      iconLeft,
+                      'Previous title',
+                      () => _go(-1),
+                      background: context.c.background.withValues(alpha: 0.6),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Space.md),
+                      child: Text(
+                        '${i + 1} of ${_slides.length}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    RoundButton(
+                      iconRight,
+                      'Next title',
+                      () => _go(1),
+                      background: context.c.background.withValues(alpha: 0.6),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One title of the desktop banner.
 class _WideLead extends StatelessWidget {
-  const _WideLead({required this.show, required this.episode});
+  const _WideLead({super.key, required this.show, required this.episode, required this.onHover});
+  final ValueChanged<bool> onHover;
   final Show show;
   final Episode episode;
 
   @override
   Widget build(BuildContext context) {
     final p = store.progressOf(episode);
-    final height = (MediaQuery.sizeOf(context).height * 0.68).clamp(400.0, 720.0);
-    return SizedBox(
-      height: height,
+    return SizedBox.expand(
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -407,25 +634,31 @@ class _WideLead extends StatelessWidget {
                       SizedBox(width: 320, child: ProgressLine(p.fraction)),
                     ],
                     const SizedBox(height: Space.xl),
-                    Row(
-                      children: [
-                        WatchButton(
-                          label: _watchLabel(episode, long: true),
-                          onPressed: () => playEpisode(context, show, episode),
-                        ),
-                        if (!show.isSingle) ...[
-                          const SizedBox(width: Space.md),
-                          FilledButton.icon(
-                            onPressed: () => openShow(context, show),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: context.c.raised.withValues(alpha: 0.85),
-                              foregroundColor: context.c.text,
-                            ),
-                            icon: const SoftIcon(iconLibrary),
-                            label: const Text('Episodes'),
+                    MouseRegion(
+                      onEnter: (_) => onHover(true),
+                      onExit: (_) => onHover(false),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          WatchButton(
+                            icon: _watchIcon(show),
+                            label: _watchLabel(show, episode, long: true),
+                            onPressed: () => playEpisode(context, show, episode),
                           ),
+                          if (!show.isSingle) ...[
+                            const SizedBox(width: Space.md),
+                            FilledButton.icon(
+                              onPressed: () => openShow(context, show),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: context.c.raised.withValues(alpha: 0.85),
+                                foregroundColor: context.c.text,
+                              ),
+                              icon: const SoftIcon(iconLibrary),
+                              label: const Text('Episodes'),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ],
                 ),
