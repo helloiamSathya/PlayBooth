@@ -37,19 +37,52 @@ The titles and posters in these pictures are made up.
 
 ## How to arrange your folders
 
+PlayBooth reads your folders; it never moves or renames files. Make one media folder with a folder for each kind:
+
 ```text
 Media
 ├─ Series
 │  └─ Harbour Lights
+│     ├─ poster.jpg
 │     ├─ Season 1
+│     │  ├─ Harbour Lights S01E01.mkv
+│     │  ├─ Harbour Lights S01E01.srt
+│     │  └─ Harbour Lights S01E02.mkv
 │     └─ Season 2
 ├─ Anime
+│  └─ Paper Orbit
+│     ├─ Paper Orbit - 01.mkv
+│     └─ Paper Orbit - 02.mkv
 ├─ Movies
+│  ├─ Quiet Meridian (2021).mkv
+│  ├─ Quiet Meridian (2021).jpg
+│  └─ Northern Signal (2019)
+│     └─ Northern Signal (2019).mp4
 └─ Videos
+   └─ Holiday 2024.mp4
 ```
 
-In PlayBooth, open **Library**, choose **Add folder**, and pick your media folder.
-Put a `poster.jpg` in a title's folder to use your own picture.
+- **Kind folders:** `Series` (or `TV Shows`), `Anime`, `Movies` and `Videos`. A number before or after the name is fine,
+  such as `01 - Movies` or `Movies - 01`. You can have more than one of each.
+- **Series and anime:** one folder per title. Seasons go in `Season 1`, `Season 2` and so on; a title with one season
+  needs no season folder. Episode numbers are read from names such as `S01E02`, `1x02`, `Episode 2`, `- 02` or a
+  leading `02 -`. A folder such as `OVA` or `Specials` beside the seasons becomes Specials.
+- **Movies and videos:** each video file is one title. A movie can also have its own folder.
+- **Pictures:** put `poster.jpg` (or `folder.jpg` or `cover.jpg`) in a title's folder, or an image with the same name as a
+  movie file. Without one, PlayBooth takes a picture from the video.
+- **Subtitles:** an `.srt` with the same name as the video, next to it or in a `Subs` folder. Add the language at the
+  end, such as `Movie.en.srt`, to tell them apart.
+- **Videos outside the kind folders** still show up: a folder of numbered files becomes a series, anything else goes
+  to Videos.
+
+**Adding the folder:** in PlayBooth, open **Library**, choose **Add folder**, and pick your media folder (or one kind
+folder). You can add several, such as phone storage and an SD card; the same title in both is shown once.
+
+**On the phone:** allow **All files access** when PlayBooth asks, or it cannot see your videos. Keep the folder in
+ordinary storage, such as `Movies` or `Download`; Android hides `Android/data` from other apps.
+
+**After a change:** PlayBooth reads the folders again each time it starts. To do it straight away, use **Rescan now** in
+**Library**.
 
 ## Build it yourself
 
