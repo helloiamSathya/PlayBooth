@@ -1,6 +1,6 @@
 ; Makes the Windows installer. Run after `flutter build windows --release`:
 ;   ISCC.exe /DCrtDir="<Visual Studio>\VC\Redist\MSVC\<version>\x64\Microsoft.VC14x.CRT" installer\playbooth.iss
-#define Version "1.0.3"
+#define Version "1.0.4"
 #define Build "..\build\windows\x64\runner\Release"
 
 [Setup]

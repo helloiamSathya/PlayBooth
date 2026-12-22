@@ -78,6 +78,29 @@ void main() {
     expect(shows.first.seasons, [1, 0]); // Specials (0) come last.
   });
 
+  test('a category folder with a number after its name holds separate movies', () async {
+    final root = await Directory.systemTemp.createTemp('pb');
+    addTearDown(() => root.delete(recursive: true));
+    for (final p in [
+      'Series/Mad Men/Season 1/Mad Men S01E01.mkv',
+      'Movies - 01/5. To 7 2014.mkv',
+      'Movies - 01/Rain Man 1988.mkv',
+      'Movies - 01/The Wait 2013.mkv',
+      'Movies 2/Fresh 2022.mkv',
+    ]) {
+      await File('${root.path}/$p').create(recursive: true);
+    }
+    final shows = await scanLibrary([root.path]);
+    final movies = shows.where((s) => s.category == Category.movies).toList();
+    expect(movies.length, 4);
+    expect(movies.every((s) => s.isSingle), isTrue);
+    expect(shows.where((s) => s.category == Category.series).map((s) => s.title), ['Mad Men']);
+    // Picked on its own, the folder is still Movies.
+    final picked = await scanLibrary(['${root.path}/Movies - 01']);
+    expect(picked.length, 3);
+    expect(picked.every((s) => s.category == Category.movies), isTrue);
+  });
+
   test('unnumbered folders beside season folders go to Specials', () async {
     final root = await Directory.systemTemp.createTemp('pb');
     addTearDown(() => root.delete(recursive: true));

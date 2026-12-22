@@ -18,15 +18,18 @@ Future<List<FileSystemEntity>> _list(Directory d) async {
   }
 }
 
-/// "Anime", "03 - Anime" and "TV Shows" all name a category.
-Category? _categoryOf(String folder) =>
-    switch (folder.toLowerCase().replaceFirst(RegExp(r'^\d+\s*[-_.]?\s*'), '').trim()) {
-      'series' || 'tv' || 'tv shows' => Category.series,
-      'anime' => Category.anime,
-      'movies' || 'movie' => Category.movies,
-      'videos' || 'video' => Category.videos,
-      _ => null,
-    };
+/// "Anime", "03 - Anime", "Movies - 01" and "TV Shows" all name a category.
+Category? _categoryOf(String folder) => switch (folder
+    .toLowerCase()
+    .replaceFirst(RegExp(r'^\d+\s*[-_.]?\s*'), '')
+    .replaceFirst(RegExp(r'\s*[-_.(]?\s*\d+\)?$'), '')
+    .trim()) {
+  'series' || 'tv' || 'tv shows' => Category.series,
+  'anime' => Category.anime,
+  'movies' || 'movie' => Category.movies,
+  'videos' || 'video' => Category.videos,
+  _ => null,
+};
 
 /// Scans every library root. Shows with the same category and title in two
 /// roots (phone storage and SD card) are merged.
